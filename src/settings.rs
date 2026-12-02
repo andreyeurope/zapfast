@@ -507,6 +507,9 @@ pub struct Settings {
     pub check_for_updates: bool,
     /// Download verified updates in the background; restarting remains explicit.
     pub download_updates_automatically: bool,
+    /// OpenRouter model for voice message transcripts; empty uses
+    /// [`crate::transcribe::DEFAULT_MODEL`]. The API key is in the OS keyring.
+    pub transcription_model: String,
     /// Voice and audio playback speed multiplier.
     pub voice_speed: f32,
     /// Pause other apps' media while recording, or while a voice message,
@@ -590,6 +593,7 @@ impl Default for Settings {
             proxy: String::new(),
             check_for_updates: true,
             download_updates_automatically: false,
+            transcription_model: String::new(),
             save_contacts_to_phone: true,
             voice_speed: 1.0,
             pause_other_media: true,

@@ -2849,6 +2849,11 @@ pub enum Action {
         message: String,
         choices: Vec<usize>,
     },
+    /// Sends a downloaded voice note to OpenRouter for a transcript.
+    Transcribe {
+        chat: ChatId,
+        message: String,
+    },
     /// Updates our typing state in a chat.
     Composing {
         chat: ChatId,

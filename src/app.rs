@@ -4208,6 +4208,13 @@ impl App {
                     self.toast_error(crate::blocking::localize_error(self.locale, error));
                 }
             }
+            Event::Transcripts { chat, texts } => self.transcripts_loaded(chat, texts),
+            Event::Transcript {
+                asked,
+                chat,
+                message,
+                result,
+            } => self.transcript_done(asked, chat, message, result),
             Event::ChatExportProgress { request, counts } => {
                 if self
                     .chat_export
@@ -5214,6 +5221,8 @@ impl App {
                 self.new_contact_pending = false;
                 let account = self.account().id.clone();
                 self.poll_voting.clear();
+                self.transcribing.clear();
+                self.transcripts.clear();
                 self.interactive_sending.clear();
                 self.poll_creating = false;
                 self.poll_draft = Default::default();
@@ -7049,7 +7058,8 @@ impl App {
         self.toasts.retain(|toast| {
             toast.kind == ToastKind::Error || toast.created.elapsed() < INFO_TOAST_LIFETIME
         });
-        if self.settings.check_for_updates
+        if crate::updates::ENABLED
+            && self.settings.check_for_updates
             && !self.backend.is_offline()
             && self
                 .last_update_check
@@ -7820,6 +7830,7 @@ impl App {
                     });
                 }
             }
+            Action::Transcribe { chat, message } => self.transcribe(chat, message),
             Action::Composing { chat, composing } => {
                 if composing {
                     self.note_keystroke();
@@ -12636,6 +12647,7 @@ fn notification_eligible(chat: &Chat, now: i64, message_at: i64) -> bool {
 
 mod calls;
 pub use calls::CallPerson;
+mod transcription;
 
 /// The character ranges of `text` to wrap in `format`'s markers for a
 /// selection. Markup does not close a marker after a space and reads one line

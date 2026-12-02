@@ -64,6 +64,7 @@ mod prefetch;
 mod star_recovery;
 mod sticker_pace;
 mod stickers;
+mod transcription;
 #[cfg(test)]
 mod write_batching;
 
@@ -2069,6 +2070,7 @@ impl Worker {
                     | Event::ChatShared { .. }
                     | Event::ChatSharedChanged(_)
                     | Event::ChatMedia { .. }
+                    | Event::Transcripts { .. }
             )
         {
             return;
@@ -3557,7 +3559,12 @@ impl Worker {
         // chat list they belong to has been sent.
         for page in std::mem::take(&mut self.withheld_pages) {
             match page {
-                WithheldPage::Page(chat, before) => self.send_page(&chat, before),
+                WithheldPage::Page(chat, before) => {
+                    if before.is_none() {
+                        self.emit_transcripts(&chat);
+                    }
+                    self.send_page(&chat, before)
+                }
                 WithheldPage::Until(chat, id, before) => self.load_until(chat, id, before),
                 WithheldPage::Media(chat, request) => self.load_chat_media(chat, request),
             }
@@ -8369,6 +8376,17 @@ impl Worker {
             Command::PictureInspected { target, result } => {
                 self.emit(Event::PictureInspected { target, result });
             }
+            Command::Transcribe {
+                chat,
+                message,
+                model,
+            } => self.transcribe(chat, message, model),
+            Command::Transcribed {
+                chat,
+                message,
+                session,
+                result,
+            } => self.transcribed(chat, message, session, result),
             Command::ApplyPictureEdit {
                 target,
                 source,
@@ -10443,6 +10461,9 @@ impl Worker {
         }
         if before.is_none() {
             self.emit_pins(&chat);
+        }
+        if before.is_none() {
+            self.emit_transcripts(&chat);
         }
         if before.is_none() && ChatKind::from_id(&chat) == ChatKind::Group {
             // Force group metadata when opening a group.

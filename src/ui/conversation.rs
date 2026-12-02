@@ -23,6 +23,8 @@ use crate::wallpaper;
 use super::focus::{self, Stop, TabStop};
 use super::widgets;
 
+mod transcription;
+
 /// Group-message avatar size.
 const SENDER_AVATAR: f32 = 28.0;
 const BODY_SIZE: f32 = widgets::MESSAGE_TEXT_SIZE;
@@ -2739,6 +2741,10 @@ struct View<'a> {
     copy_rows: Option<&'a std::sync::Mutex<Vec<crate::transcript::Row>>>,
     /// How far this chat's downloading attachments have got, by message.
     download_progress: Option<&'a HashMap<String, u8>>,
+    /// Saved voice note transcripts of this chat, by message id.
+    transcripts: Option<&'a HashMap<String, String>>,
+    /// Voice notes waiting for OpenRouter.
+    transcribing: &'a HashSet<(ChatId, String)>,
 }
 
 /// How far `message`'s attachment download has got, once the worker has said.
@@ -3207,6 +3213,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         copy_rows: (!app.selection.as_ref().is_some_and(|(id, _)| *id == chat.id))
             .then_some(app.copy_rows.as_ref()),
         download_progress: app.download_progress.get(&chat.id),
+        transcripts: app.transcripts.get(&chat.id),
+        transcribing: &app.transcribing,
     };
     let mut actions = Vec::new();
     let mut anchored = false;
@@ -7444,6 +7452,8 @@ pub(crate) fn list_menu(
         account_receipts_off: app.account_receipts_off,
         copy_rows: Some(app.copy_rows.as_ref()),
         download_progress: app.download_progress.get(&chat.id),
+        transcripts: app.transcripts.get(&chat.id),
+        transcribing: &app.transcribing,
         selecting: false,
         motion_playing: None,
         starred: marks.starred.then_some(&stars),
@@ -7972,6 +7982,7 @@ fn context_menu(
             }
         }
     }
+    transcription::menu_item(ui, view, message, actions);
     if let Content::Audio { media, .. } = &message.content
         && media.path.is_some()
     {
@@ -8535,6 +8546,7 @@ fn content(
         Content::Image { caption, .. }
         | Content::Video { caption, .. }
         | Content::Document { caption, .. } => caption.is_some(),
+        Content::Audio { .. } => transcription::has_transcript(view, message),
         _ => false,
     };
     if !has_body && let Some(copy_rows) = view.copy_rows {
@@ -8658,9 +8670,12 @@ fn content(
             seconds,
             waveform,
             ..
-        } => voice_player(
-            ui, view, message, media, *seconds, waveform, width, reserve, actions,
-        ),
+        } => {
+            let footer = voice_player(
+                ui, view, message, media, *seconds, waveform, width, reserve, actions,
+            );
+            transcription::below_player(ui, view, message, width, reserve, footer, actions)
+        }
         Content::Document {
             media,
             file_name,
@@ -13885,6 +13900,8 @@ END:VCARD"
             account_receipts_off: false,
             copy_rows: Some(app.copy_rows.as_ref()),
             download_progress: None,
+            transcripts: None,
+            transcribing: &app.transcribing,
             selecting: false,
             motion_playing: None,
             starred: None,

@@ -11,6 +11,10 @@ pub use fastframe_update::{
 };
 use fastframe_update::{MacConfig, ReqwestTransport, UpdateConfig};
 
+/// Whether this build looks for updates at all. Off in this fork: the
+/// official releases would replace it and drop voice transcription.
+pub const ENABLED: bool = false;
+
 /// ZapFast's releases and the names its installations have had.
 pub const CONFIG: UpdateConfig = UpdateConfig {
     // Cask and bundle names from before the rename. This also accepts

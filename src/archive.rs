@@ -18,7 +18,9 @@ pub mod chat_export;
 pub use calls::CALL_LOG_LIMIT;
 mod drafts;
 mod encryption;
+mod transcripts;
 pub use encryption::{archive_key_identity, copy_archive_key, forget_archive_key};
+pub(crate) use encryption::{keyring_error, platform_store};
 mod favorites;
 pub use favorites::Favorite;
 mod labels;
@@ -596,6 +598,7 @@ impl Archive {
         connection.execute_batch(favorites::SCHEMA)?;
         connection.execute_batch(stars::SCHEMA)?;
         connection.execute_batch(pins::SCHEMA)?;
+        connection.execute_batch(transcripts::SCHEMA)?;
         for (table, column, definition) in MIGRATIONS {
             let exists = connection
                 .prepare(&format!("PRAGMA table_info({table})"))?
@@ -1404,6 +1407,14 @@ impl Archive {
             "INSERT INTO drafts (chat, text, updated_at) SELECT ?2, text, updated_at FROM drafts WHERE chat = ?1
              ON CONFLICT(chat) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at
              WHERE excluded.updated_at > drafts.updated_at",
+            params![lid_chat, phone_chat],
+        )?;
+        transaction.execute(
+            "INSERT OR IGNORE INTO transcripts (chat, id, text)
+             SELECT ?2, t.id, t.text FROM transcripts t
+             JOIN messages m ON m.chat = ?2 AND m.id = t.id
+             WHERE t.chat = ?1 AND json_valid(m.content)
+               AND json_extract(m.content, '$.kind') = 'audio'",
             params![lid_chat, phone_chat],
         )?;
         let changed = self.connection.execute(
@@ -2346,6 +2357,7 @@ impl Archive {
             "local_chat_labels",
             "drafts",
             "stars",
+            "transcripts",
         ] {
             self.connection.execute(
                 &format!("DELETE FROM {table} WHERE chat = ?1"),
@@ -2846,6 +2858,10 @@ impl Archive {
         if changed > 0 {
             self.delete_pin(chat, id)?;
             batch.execute(
+                "DELETE FROM transcripts WHERE chat = ?1 AND id = ?2",
+                params![chat, id],
+            )?;
+            batch.execute(
                 "DELETE FROM motion_clips WHERE chat = ?1 AND parent = ?2",
                 params![chat, id],
             )?;
@@ -3069,7 +3085,7 @@ impl Archive {
     /// Clears all archived data during unlinking.
     pub fn clear(&self) -> Result<()> {
         self.connection.execute_batch(
-            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
+            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM transcripts; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
         )
     }
 }

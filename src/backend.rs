@@ -864,6 +864,21 @@ pub enum Command {
         target: crate::app::AttachmentId,
         image: Option<egui::ColorImage>,
     },
+    /// Sends a downloaded voice note to OpenRouter for a transcript with
+    /// `model`, the Settings value (empty for the default). The API key is
+    /// read from the OS keyring off the async runtime, never carried here.
+    Transcribe {
+        chat: ChatId,
+        message: String,
+        model: String,
+    },
+    /// Internal: OpenRouter's transcript, or why there is none.
+    Transcribed {
+        chat: ChatId,
+        message: String,
+        session: u64,
+        result: Result<String, String>,
+    },
     /// Reads a staged picture's size, so the cropper can open on it.
     InspectPicture {
         target: crate::app::AttachmentId,
@@ -1283,6 +1298,20 @@ pub enum Event {
     Labels(Vec<crate::model::Label>),
     /// Unsent text stored for each chat, sent once at startup.
     Drafts(Vec<(ChatId, String)>),
+    /// The saved voice note transcripts of one chat, by message id.
+    Transcripts {
+        chat: ChatId,
+        texts: std::collections::HashMap<String, String>,
+    },
+    /// A transcript that finished, or why it could not be made. `asked` is
+    /// the chat id the app asked with; `chat` is where the message is now,
+    /// which differs when the chat moved from its LID to the phone number.
+    Transcript {
+        asked: ChatId,
+        chat: ChatId,
+        message: String,
+        result: Result<String, String>,
+    },
     /// The starred messages of one chat, for the mark in the conversation.
     Stars {
         chat: ChatId,
