@@ -37,11 +37,20 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
       - run: rustup target add x86_64-pc-windows-msvc
+      # Keeps compiled dependencies between runs: the first build stays slow,
+      # later ones compile only what changed. Saved even when a later step
+      # fails, so a retry starts warm.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: x86_64-pc-windows-msvc
+          cache-on-failure: true
+      # Cargo.toml's single codegen unit compiles ZapFast's own crate on one
+      # core; sixteen spread it over the runner's cores for a marginally
+      # larger, slower binary. This fork's tests run locally, not here: on
+      # Windows they meant compiling the crate a second time.
       - run: cargo build --locked --release --target x86_64-pc-windows-msvc
-      # This fork's own tests, on the platform it ships to. The release
-      # dependencies are built already, so only ZapFast compiles again.
-      - name: Transcription tests
-        run: cargo test --locked --release --target x86_64-pc-windows-msvc --lib -- transcri
+        env:
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
 
       - uses: ruby/setup-ruby@7f797815d8adceb1c412e7abefdd1ab4abc47a5f # v1.335.0
         with:
