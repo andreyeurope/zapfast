@@ -7830,7 +7830,11 @@ impl App {
                     });
                 }
             }
-            Action::Transcribe { chat, message } => self.transcribe(chat, message),
+            Action::Transcribe {
+                chat,
+                message,
+                reply,
+            } => self.transcribe(chat, message, reply, ctx),
             Action::Composing { chat, composing } => {
                 if composing {
                     self.note_keystroke();

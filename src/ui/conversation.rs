@@ -2744,7 +2744,7 @@ struct View<'a> {
     /// Saved voice note transcripts of this chat, by message id.
     transcripts: Option<&'a HashMap<String, String>>,
     /// Voice notes waiting for OpenRouter.
-    transcribing: &'a HashSet<(ChatId, String)>,
+    transcribing: &'a HashMap<(ChatId, String), bool>,
 }
 
 /// How far `message`'s attachment download has got, once the worker has said.
@@ -7982,7 +7982,7 @@ fn context_menu(
             }
         }
     }
-    transcription::menu_item(ui, view, message, actions);
+    transcription::menu_item(ui, view, message, origin, actions);
     if let Content::Audio { media, .. } = &message.content
         && media.path.is_some()
     {

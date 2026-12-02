@@ -1,5 +1,6 @@
 //! Voice note transcripts in the conversation (this fork's feature): the
-//! "Transcribe" menu item and the text under the voice player.
+//! "Transcribe" and "Reply with transcript" menu items and the text under
+//! the voice player.
 
 use super::*;
 
@@ -11,15 +12,18 @@ pub(super) fn has_transcript(view: &View<'_>, message: &Message) -> bool {
 
 fn pending(view: &View<'_>, message: &Message) -> bool {
     view.transcribing
-        .contains(&(view.chat.id.clone(), message.id.clone()))
+        .contains_key(&(view.chat.id.clone(), message.id.clone()))
 }
 
-/// "Transcribe" for a downloaded voice note that has no transcript yet,
-/// greyed out as "Transcribing…" while OpenRouter works on it.
+/// For a downloaded voice note: "Transcribe" while it has no transcript
+/// (greyed out as "Transcribing…" while OpenRouter works on it), and
+/// "Reply with transcript", which puts the transcript in the composer as a
+/// reply to the note for the person to check and send.
 pub(super) fn menu_item(
     ui: &mut egui::Ui,
     view: &View<'_>,
     message: &Message,
+    origin: MenuOrigin,
     actions: &mut Vec<Action>,
 ) {
     let Content::Audio {
@@ -30,20 +34,42 @@ pub(super) fn menu_item(
     else {
         return;
     };
-    if media.path.is_none() || has_transcript(view, message) {
+    if media.path.is_none() {
         return;
     }
-    let pending = pending(view, message);
-    let label = if pending {
-        crate::i18n::gettext(view.locale, "Transcribing…")
-    } else {
-        crate::i18n::gettext(view.locale, "Transcribe")
+    let transcribe = |reply| Action::Transcribe {
+        chat: view.chat.id.clone(),
+        message: message.id.clone(),
+        reply,
     };
-    if widgets::menu_item_enabled(ui, &view.palette, Some(Icon::FileText), &label, !pending) {
-        actions.push(Action::Transcribe {
-            chat: view.chat.id.clone(),
-            message: message.id.clone(),
-        });
+    let pending = pending(view, message);
+    if !has_transcript(view, message) {
+        let label = if pending {
+            crate::i18n::gettext(view.locale, "Transcribing…")
+        } else {
+            crate::i18n::gettext(view.locale, "Transcribe")
+        };
+        if widgets::menu_item_enabled(ui, &view.palette, Some(Icon::FileText), &label, !pending) {
+            actions.push(transcribe(false));
+            ui.close();
+        }
+    }
+    // Asking while the transcript is on its way only adds the reply.
+    if widgets::menu_item(
+        ui,
+        &view.palette,
+        Some(Icon::Reply),
+        &crate::i18n::gettext(view.locale, "Reply with transcript"),
+    ) {
+        // A starred row has no composer: open the chat at the note first,
+        // as the menu's Reply does.
+        if matches!(origin, MenuOrigin::List) {
+            actions.push(Action::OpenMessage {
+                chat: view.chat.id.clone(),
+                message: message.id.clone(),
+            });
+        }
+        actions.push(transcribe(true));
         ui.close();
     }
 }

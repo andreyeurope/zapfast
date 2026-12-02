@@ -95,8 +95,9 @@ pub struct Account {
     pub location_draft: String,
     pub poll_creating: bool,
     pub poll_voting: HashSet<(ChatId, String)>,
-    /// Voice notes sent to OpenRouter and not answered yet.
-    pub transcribing: HashSet<(ChatId, String)>,
+    /// Voice notes sent to OpenRouter and not answered yet, and whether
+    /// their transcript goes into the composer as a reply once it arrives.
+    pub transcribing: HashMap<(ChatId, String), bool>,
     /// Saved voice note transcripts of each chat, by message id.
     pub transcripts: HashMap<ChatId, HashMap<String, String>>,
     pub contact_edit: Option<(String, String)>,
@@ -232,7 +233,7 @@ impl Account {
             location_draft: String::new(),
             poll_creating: false,
             poll_voting: HashSet::new(),
-            transcribing: HashSet::new(),
+            transcribing: HashMap::new(),
             transcripts: HashMap::new(),
             contact_edit: None,
             new_contact_phone: String::new(),
