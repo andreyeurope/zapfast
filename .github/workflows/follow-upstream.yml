@@ -1,0 +1,186 @@
+name: Follow upstream
+
+# Keeps this fork a small patch on top of ZapFast's latest release.
+#
+# Once a day: if crmne/zapfast has published a release this branch does not
+# contain yet, rebase the branch's own commits onto that release, build and
+# test Windows, then move the branch and publish the zip and installer as a
+# release here. Only ever forward: a branch already past the latest release
+# (grown from a newer upstream main) waits for the next one. Run it by hand
+# with "rebuild" to build and publish the branch as it is. A rebase conflict fails the run (GitHub emails you)
+# and leaves the branch as it was; the job summary names the files.
+#
+# Needs a repository secret FORK_PUSH_TOKEN: a fine-grained token for this
+# repository only, with "Contents" and "Workflows" read and write. The
+# built-in token cannot push commits that touch .github/workflows, which
+# every rebase onto a new release does. This file must be on the default
+# branch for the schedule to run.
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+    inputs:
+      rebuild:
+        description: Build and publish even if the branch is on the latest release
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: follow-upstream
+
+env:
+  BRANCH: openrouter-transcription
+  CANDIDATE: follow-upstream/candidate
+
+jobs:
+  rebase:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.rebase.outputs.version }}
+      upstream: ${{ steps.rebase.outputs.upstream }}
+      build: ${{ steps.rebase.outputs.build }}
+      before: ${{ steps.rebase.outputs.before }}
+    steps:
+      - name: Check the push token
+        env:
+          TOKEN: ${{ secrets.FORK_PUSH_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::Add the FORK_PUSH_TOKEN secret (see the top of follow-upstream.yml)."
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BRANCH }}
+          fetch-depth: 0
+          token: ${{ secrets.FORK_PUSH_TOKEN }}
+      # Cargo rewrites Cargo.lock when a rebase leaves it out of step.
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Rebase onto the latest release
+        id: rebase
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REBUILD: ${{ inputs.rebuild }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/crmne/zapfast.git
+          git fetch --quiet --tags upstream main
+
+          tag=$(gh release view --repo crmne/zapfast --json tagName --jq .tagName)
+          before=$(git rev-parse HEAD)
+          base=$(git merge-base HEAD upstream/main)
+          echo "before=$before" >> "$GITHUB_OUTPUT"
+
+          # Names the upstream commit a build grew from: v0.22.0, or
+          # v0.21.3-92-gc50a0d5 for one past the release.
+          publish() {
+            upstream=$(git merge-base HEAD upstream/main)
+            echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
+            echo "version=$(git describe --tags --match 'v[0-9]*' --abbrev=7 "$upstream")" >> "$GITHUB_OUTPUT"
+            git push --force origin "HEAD:refs/heads/$CANDIDATE"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          }
+
+          if git merge-base --is-ancestor "$tag" HEAD; then
+            if [ "$REBUILD" = "true" ]; then
+              echo "Building the branch as it is; it already contains $tag." >> "$GITHUB_STEP_SUMMARY"
+              publish
+            else
+              echo "The branch already contains $tag." | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "build=false" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+
+          # Replays only this fork's commits: those after the upstream commit
+          # the branch grew from. A conflict in Cargo.lock alone is settled by
+          # taking upstream's lockfile and letting cargo add what this fork's
+          # features need; any other conflict stops here for a person.
+          if ! git rebase --onto "$tag" "$base"; then
+            for _ in $(seq 1 20); do
+              conflicted=$(git diff --name-only --diff-filter=U)
+              if [ "$conflicted" != "Cargo.lock" ]; then
+                git rebase --abort
+                {
+                  echo "### Rebasing onto $tag needs a hand"
+                  echo
+                  echo "Conflicting files:"
+                  echo '```'
+                  echo "$conflicted"
+                  echo '```'
+                  echo "Run \`git fetch https://github.com/crmne/zapfast.git tag $tag\`, then"
+                  echo "\`git rebase --onto $tag $base\` on \`$BRANCH\`, settle the conflicts and push."
+                } >> "$GITHUB_STEP_SUMMARY"
+                echo "::error::Rebase onto $tag conflicts in: ${conflicted//$'\n'/, }"
+                exit 1
+              fi
+              git checkout --ours Cargo.lock
+              cargo metadata --format-version 1 > /dev/null
+              git add Cargo.lock
+              if GIT_EDITOR=true git rebase --continue; then
+                break
+              fi
+            done
+            if [ -d .git/rebase-merge ] || [ -d .git/rebase-apply ]; then
+              git rebase --abort
+              echo "::error::Rebase onto $tag did not finish."
+              exit 1
+            fi
+          fi
+
+          # A clean rebase can still leave the lockfile behind Cargo.toml.
+          cargo metadata --format-version 1 > /dev/null
+          if ! git diff --quiet Cargo.lock; then
+            git commit --amend --no-edit Cargo.lock
+          fi
+
+          echo "Rebased $(git rev-list --count "$tag"..HEAD) commits onto $tag." >> "$GITHUB_STEP_SUMMARY"
+          publish
+
+  build:
+    needs: rebase
+    if: needs.rebase.outputs.build == 'true'
+    uses: ./.github/workflows/windows-build.yml
+    secrets: inherit
+    with:
+      ref: follow-upstream/candidate
+      name: fork-${{ needs.rebase.outputs.version }}
+
+  publish:
+    needs: [rebase, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CANDIDATE }}
+          fetch-depth: 0
+          token: ${{ secrets.FORK_PUSH_TOKEN }}
+      - uses: actions/download-artifact@v7
+        with:
+          name: zapfast-windows-x64
+          path: dist
+      - name: Move the branch and publish the release
+        env:
+          GH_TOKEN: ${{ secrets.FORK_PUSH_TOKEN }}
+          VERSION: ${{ needs.rebase.outputs.version }}
+          UPSTREAM: ${{ needs.rebase.outputs.upstream }}
+          BEFORE: ${{ needs.rebase.outputs.before }}
+        run: |
+          set -euo pipefail
+          # The lease refuses the push if someone pushed to the branch since
+          # the rebase started; the next run picks their commits up.
+          git push --force-with-lease="$BRANCH:$BEFORE" origin "HEAD:refs/heads/$BRANCH"
+          git push origin --delete "$CANDIDATE"
+          release="fork-$VERSION"
+          if gh release view "$release" > /dev/null 2>&1; then
+            gh release delete "$release" --yes --cleanup-tag
+          fi
+          gh release create "$release" dist/*.zip dist/*.msi \
+            --target "$(git rev-parse HEAD)" \
+            --title "ZapFast $VERSION with voice transcription" \
+            --notes "ZapFast $VERSION ([upstream commit](https://github.com/crmne/zapfast/commit/$UPSTREAM)) with this fork's OpenRouter voice message transcription. Unsigned: Windows SmartScreen asks once (More info, then Run anyway). This build does not update itself; new versions appear here."

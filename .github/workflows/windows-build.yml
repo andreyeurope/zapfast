@@ -1,0 +1,94 @@
+name: Windows build
+
+# An unsigned Windows x64 build of this fork: release.yml's
+# x86_64-pc-windows-msvc row without its tag checks, Azure signing,
+# attestation or GitHub release. Run it by hand from the Actions tab, or
+# from follow-upstream.yml, which passes the commit to build.
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Branch, tag or commit to build
+        type: string
+        required: true
+      name:
+        description: Version part of the zip's name, such as fork-v0.21.3
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Empty unless the fork defines the secret: the build then ships keyless.
+  ZAPFAST_GIPHY_KEY: ${{ secrets.ZAPFAST_GIPHY_KEY || secrets.FASTSAPP_GIPHY_KEY }}
+
+jobs:
+  build:
+    name: build (x86_64-pc-windows-msvc)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - run: rustup target add x86_64-pc-windows-msvc
+      - run: cargo build --locked --release --target x86_64-pc-windows-msvc
+      # This fork's own tests, on the platform it ships to. The release
+      # dependencies are built already, so only ZapFast compiles again.
+      - name: Transcription tests
+        run: cargo test --locked --release --target x86_64-pc-windows-msvc --lib -- transcri
+
+      - uses: ruby/setup-ruby@7f797815d8adceb1c412e7abefdd1ab4abc47a5f # v1.335.0
+        with:
+          ruby-version: '4.0'
+      # Without the AZURE_SIGNING_* variables native-packages builds the MSI
+      # unsigned, as packaging.yml's windows-installer job does.
+      - name: Install native-packages
+        run: gem install native-packages --version 0.11.0 --no-document
+
+      - name: Package
+        shell: bash
+        env:
+          NAME: ${{ inputs.name || github.ref_name }}
+        run: |
+          # Slashes in a branch name become dashes.
+          name="zapfast-${NAME//\//-}-x86_64-pc-windows-msvc"
+          mkdir -p "dist/$name"
+          cp "target/x86_64-pc-windows-msvc/release/zapfast.exe" "dist/$name/"
+          cp README.md LICENSE THIRD-PARTY-NOTICES.md packaging/zapfast-portable.txt "dist/$name/"
+          cd dist
+          7z a "$name.zip" "$name"
+
+      - name: Windows Installer package
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add --global WixToolset.Util.wixext/5.0.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:Path += ";$env:USERPROFILE\.dotnet\tools"
+          $target = "x86_64-pc-windows-msvc"
+          $payload = "dist\windows-input-$target"
+          New-Item -ItemType Directory -Force $payload | Out-Null
+          Copy-Item "target\$target\release\zapfast.exe", README.md, LICENSE, THIRD-PARTY-NOTICES.md, `
+            packaging\windows\zapfast-installer.txt $payload
+          $packageTarget = "windows-amd64"
+          # release.yml takes the version from its v* tag; this build may come
+          # from a branch, so take Cargo.toml's (MSI versions are numeric).
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"$' | Select-Object -First 1).Matches[0].Groups[1].Value
+          native-packages build --version $version --target $packageTarget `
+            --defer-recipes --output "$env:RUNNER_TEMP\windows-packages"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "$env:RUNNER_TEMP\windows-packages\packages\$packageTarget\msi\*.msi" dist\
+          Remove-Item -Recurse $payload
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zapfast-windows-x64
+          path: |
+            dist/*.zip
+            dist/*.msi
+          if-no-files-found: error
